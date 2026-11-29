@@ -361,9 +361,9 @@ sqm_stop() {
     [ -n "$ul" ] && SILENT=1 $TC filter del dev $ul egress pref 10
     clear_filters $IFACE
     # IFBs only: the driver removed its own shaper devices when the
-    # directions were cleared above.
+    # directions were cleared above. Plain ip, as in ppe_shaper_dev.
     for ifb in $UL_NAME $DL_NAME; do
-        [ -e /sys/class/net/$ifb ] && $IP -d link show dev $ifb | grep -q " ifb " &&
+        [ -e /sys/class/net/$ifb ] && ip -d link show dev $ifb | grep -q " ifb " &&
             delete_ifb $ifb
     done
 
