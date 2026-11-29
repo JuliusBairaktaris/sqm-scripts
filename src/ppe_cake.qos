@@ -184,9 +184,10 @@ ppe_param() {
 # frame the switch built for one of its ports leaves it straight into the
 # switch's DMA ring, with no other device or qdisc on the way, and the
 # upload's PPPoE and VLAN headers are built by the switch. Fails when the
-# driver has none; an IFB left under the name goes first.
+# driver has none; an IFB left under the name goes first. Plain ip: $IP
+# captures the output grep has to read.
 ppe_shaper_dev() {
-    [ -e /sys/class/net/$1 ] && $IP -d link show dev $1 | grep -q " ifb " &&
+    [ -e /sys/class/net/$1 ] && ip -d link show dev $1 | grep -q " ifb " &&
         delete_ifb $1
     [ -e /sys/class/net/$1 ] || ppe_param ${2}_shaper $1 2>/dev/null
     [ -e /sys/class/net/$1 ] || return 1
@@ -360,9 +361,9 @@ sqm_stop() {
     [ -n "$ul" ] && SILENT=1 $TC filter del dev $ul egress pref 10
     clear_filters $IFACE
     # IFBs only: the driver removed its own shaper devices when the
-    # directions were cleared above.
+    # directions were cleared above. Plain ip, as in ppe_shaper_dev.
     for ifb in $UL_NAME $DL_NAME; do
-        [ -e /sys/class/net/$ifb ] && $IP -d link show dev $ifb | grep -q " ifb " &&
+        [ -e /sys/class/net/$ifb ] && ip -d link show dev $ifb | grep -q " ifb " &&
             delete_ifb $ifb
     done
 
