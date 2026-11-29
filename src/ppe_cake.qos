@@ -94,6 +94,35 @@ clear_filters() {
     done
 }
 
+# PPPoE discovery (EtherType 0x8863) and the PPP control protocols of a
+# PPPoE session (0x8864) go past the download redirect, at preference 5:
+# pppd keeps the session only while its LCP echoes are answered, and the
+# shaper device is down or gone for as long as a restart takes. PPP
+# protocol numbers from 0x8000 up are control (RFC 1661: LCP, the
+# authentication protocols, the NCPs), a few small frames per second; the
+# network-layer protocols below it, IPv4 and IPv6 among them, are shaped.
+# At the port's ingress u32 counts from the network header, and the
+# EtherType after the outer VLAN tag, if there is one, sits just in front of
+# it: the tag has been taken out of the frame by then. A second tag stays in
+# the frame, with the EtherType it carries at 2.
+# The upload needs no such filter: pppd hands its control frames to the
+# PPPoE channel, which sends them on the device below the session, past the
+# uplink's egress redirect.
+ppp_control_pass() {
+    $TC filter add dev $1 ingress protocol all prio 5 u32 \
+        match u16 0x8863 0xffff at -2 action pass &&
+    $TC filter add dev $1 ingress protocol all prio 5 u32 \
+        match u16 0x8864 0xffff at -2 \
+        match u16 0x8000 0x8000 at 6 action pass &&
+    $TC filter add dev $1 ingress protocol all prio 5 u32 \
+        match u16 0x8100 0xffff at -2 \
+        match u16 0x8863 0xffff at 2 action pass &&
+    $TC filter add dev $1 ingress protocol all prio 5 u32 \
+        match u16 0x8100 0xffff at -2 \
+        match u16 0x8864 0xffff at 2 \
+        match u16 0x8000 0x8000 at 10 action pass
+}
+
 # The device's ingress hook, a clsact or an ingress qdisc, whichever is there:
 # qca-ppe-qos adds its switch classifiers to the same hook. Filters go on it
 # as "ingress" (ffff:fff2), which addresses either kind; "parent ffff:" does
@@ -252,6 +281,7 @@ ingress() {
     # own filters are replaced: preferences 4, 5 and 10.
     clear_filters $IFACE
     ingress_hook $IFACE || return 1
+    ppp_control_pass $IFACE || return 1
     $TC filter add dev $IFACE ingress protocol all prio 10 matchall \
         action mirred egress redirect dev $ifb || return 1
 
