@@ -54,24 +54,35 @@ LLA=$(get_cake_lla_string)
 
 ################################################################################
 
+# Whether device $1 is $IFACE or stacked on it, such as a VLAN of it under
+# any name.
+on_iface() {
+    local l
+
+    [ "$1" = "$IFACE" ] && return 0
+    for l in /sys/class/net/$1/lower_*; do
+        [ -e "$l" ] && on_iface "${l##*/lower_}" && return 0
+    done
+    return 1
+}
+
 # The L3 device that carries the WAN on $IFACE: a PPPoE device whose session
 # runs over $IFACE or a VLAN of it, else a VLAN device of $IFACE, else $IFACE
 # itself, whichever holds an address. Found from the devices themselves
 # rather than the default route, which multi-WAN setups point elsewhere.
 uplink_dev() {
-    local dev lower best="" rank=0 r
+    local dev best="" rank=0 r
 
     for dev in $(ls /sys/class/net) ; do
         r=0
         case "$(cat /sys/class/net/$dev/type 2>/dev/null)" in
             512)
-                lower=$(uci -q get network.${dev#pppoe-}.device)
-                case "$lower" in "$IFACE"|"$IFACE".*) r=3 ;; esac ;;
+                on_iface "$(uci -q get network.${dev#pppoe-}.device)" && r=3 ;;
             1)
                 # a bridge has its ports as lowers too, and is the LAN
                 [ -d /sys/class/net/$dev/bridge ] && continue
                 [ "$dev" = "$IFACE" ] && r=1
-                [ -e /sys/class/net/$dev/lower_$IFACE ] && r=2 ;;
+                [ $r -eq 0 ] && on_iface $dev && r=2 ;;
         esac
         [ $r -gt 0 ] || continue
         ip addr show dev $dev 2>/dev/null | grep -q "inet6\? [0-9a-f].* scope global" || continue
