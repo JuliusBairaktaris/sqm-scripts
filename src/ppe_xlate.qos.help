@@ -1,0 +1,1 @@
+CAKE in the switch of Qualcomm IPQ807x and IPQ60xx routers: rate, fairness between clients and ECN marks or drops for LAN and Wi-Fi at next to no CPU load. Set it on the WAN port, for example wan. Needs the qcom-ppe driver.

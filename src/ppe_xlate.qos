@@ -1,0 +1,164 @@
+################################################################################
+# ppe_xlate.qos (CAKE in the switch of Qualcomm IPQ807x and IPQ60xx routers)
+#
+# Abstract:
+# Two CAKE qdiscs that the qcom-ppe driver hands to the switch: the one at the
+# root of the WAN port shapes the upload, the one at the root of ppe-in0 the
+# download, of LAN and Wi-Fi clients alike. The switch then keeps the rate, gives
+# every client the same share, and marks (ECN) or drops as CAKE would, for the
+# connections that it forwards. The router's CPUs do not see these. What the
+# router handles itself passes the same two qdiscs in software.
+#
+# Wi-Fi needs nothing here: its queues are mac80211's, with fq_codel per client
+# and a limit on the airtime that waits in the radio.
+#
+# The interface can be the WAN port, a VLAN on it or the PPPoE interface above
+# it. The WAN port is what matters: a PPPoE session may come and go.
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License version 2 as
+# published by the Free Software Foundation.
+#
+#       Copyright (C) 2026 Julius Bairaktaris
+#
+################################################################################
+
+. ${SQM_LIB_DIR}/defaults.sh
+QDISC=cake
+DEV=ppe-in0
+
+# Clients behind NAT have the same share each, however many connections one has.
+# DSCP values from the internet mean nothing here, so one class is the default.
+# The advanced option strings come last and win, for example "diffserv4".
+EGRESS_CAKE_OPTS="nat dual-srchost besteffort"
+INGRESS_CAKE_OPTS="nat dual-dsthost ingress besteffort"
+
+################################################################################
+
+# The device below another one: that of a VLAN, or of a PPPoE session.
+lower_dev() {
+    local l
+
+    if [ "$(cat /sys/class/net/$1/type 2> /dev/null)" = 512 ]; then
+        uci -q get network.${1#pppoe-}.device
+        return
+    fi
+    for l in "/sys/class/net/$1"/lower_*; do
+        [ -e "$l" ] && { echo ${l##*/lower_}; return; }
+    done
+}
+
+# PORT becomes the switch's port that carries $IFACE.
+find_port() {
+    local dev
+
+    PORT=
+    for dev in $IFACE $(lower_dev $IFACE); do
+        while [ -n "$dev" ]; do
+            case "$(readlink /sys/class/net/$dev/device/driver)" in
+                */qcom-ppe*) PORT=$dev; return 0 ;;
+            esac
+            dev=$(lower_dev $dev)
+        done
+    done
+
+    return 1
+}
+
+# What a packet has around it on the line if nothing is configured: Ethernet header,
+# frame check sequence and the framing of a VDSL modem (22), a VLAN tag (4), PPPoE (8).
+# A session may not be up yet, so its device comes from the configuration.
+line_overhead() {
+    local lla s dev sum=22
+
+    lla=$(get_cake_lla_string)
+    [ -n "$lla" ] && { echo $lla; return; }
+
+    grep -q "| *$PORT\$" /proc/net/vlan/config 2> /dev/null && sum=26
+    for s in $(uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='pppoe'$/\1/p"); do
+        dev=$(uci -q get network.$s.device)
+        case "$dev" in
+            "$PORT") sum=30 ;;
+            "$PORT".*) sum=34 ;;
+            *) grep -q "^$dev *|.*| *$PORT\$" /proc/net/vlan/config 2> /dev/null && sum=34 ;;
+        esac
+    done
+    echo "overhead $sum"
+}
+
+# Say so if the switch did not take a qdisc. It works then, in software.
+check_offload() {
+    $TC_BINARY qdisc show dev $1 root | grep -q offloaded && return
+    sqm_warn "the switch does not take this CAKE, $2 is shaped in software"
+}
+
+egress() {
+    SILENT=1 $TC qdisc del dev $PORT root
+    $TC qdisc add dev $PORT root cake bandwidth ${UPLINK}kbit $LLA \
+        ${EGRESS_CAKE_OPTS} ${EQDISC_OPTS} || return 1
+    check_offload $PORT upload
+}
+
+ingress() {
+    [ "$ZERO_DSCP_INGRESS" -eq "1" ] && INGRESS_CAKE_OPTS="$INGRESS_CAKE_OPTS wash"
+
+    $IP link set dev $DEV up || return 1
+    SILENT=1 $TC qdisc del dev $DEV root
+    $TC qdisc add dev $DEV root cake bandwidth ${DOWNLINK}kbit $LLA \
+        ${INGRESS_CAKE_OPTS} ${IQDISC_OPTS} || return 1
+
+    # It can be there for other rules already.
+    SILENT=1 $TC qdisc add dev $PORT clsact
+    SILENT=1 $TC filter del dev $PORT ingress pref 10
+    SILENT=1 $TC filter add dev $PORT ingress pref 10 matchall skip_sw \
+        action mirred egress redirect dev $DEV ||
+        $TC filter add dev $PORT ingress pref 10 matchall \
+            action mirred egress redirect dev $DEV || return 1
+    check_offload $DEV download
+}
+
+################################################################################
+
+sqm_prepare_script() {
+    verify_qdisc $QDISC || return 1
+    if ! find_port || [ ! -e /sys/class/net/$DEV ]; then
+        sqm_error "$IFACE is not on a port of the qcom-ppe driver"
+        return 1
+    fi
+    LLA=$(line_overhead)
+}
+
+# As sqm_start_default, which would take qdiscs from $IFACE
+sqm_start() {
+    sqm_prepare_script || return 1
+    SILENT=1 do_modules
+
+    if [ "$UPLINK" -ne 0 ]; then
+        egress || return 1
+    else
+        SILENT=1 $TC qdisc del dev $PORT root
+    fi
+    if [ "$DOWNLINK" -ne 0 ]; then
+        ingress || return 1
+    else
+        stop_ingress
+    fi
+}
+
+stop_ingress() {
+    SILENT=1 $TC filter del dev $PORT ingress pref 10
+    $TC_BINARY filter show dev $PORT ingress | grep -q . ||
+        $TC_BINARY filter show dev $PORT egress | grep -q . ||
+        SILENT=1 $TC qdisc del dev $PORT clsact
+    SILENT=1 $TC qdisc del dev $DEV root
+}
+
+sqm_cleanup() {
+    find_port || return 0
+    SILENT=1 $TC qdisc del dev $PORT root
+    stop_ingress
+}
+
+sqm_stop() {
+    sqm_cleanup
+}
