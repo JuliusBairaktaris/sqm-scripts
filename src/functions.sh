@@ -230,25 +230,13 @@ check_state_dir() {
 get_ifb_associated_with_if() {
     local CUR_IF
     local CUR_IFB
-    local TMP
     CUR_IF=$1
     # Stray ' in the comment is a fix for broken editor syntax highlighting
     CUR_IFB=$( $TC_BINARY -p filter show parent ffff: dev ${CUR_IF} | grep -o -E ifb'[^)\ ]+' )    # '
     sqm_debug "ifb associated with interface ${CUR_IF}: ${CUR_IFB}"
 
-    # we could not detect an associated IFB for CUR_IF
     if [ -z "${CUR_IFB}" ]; then
-        TMP=$( $TC_BINARY -p filter show parent ffff: dev ${CUR_IF} )
-        if [ ! -z "${TMP}" ]; then
-            # oops, there is output but we failed to properly parse it? Ask for a user report
-            sqm_error "#---- CUT HERE ----#"
-            sqm_error "get_ifb_associated_with_if failed to extrect the ifb name from:"
-            sqm_error $( $TC_BINARY -p filter show parent ffff: dev ${CUR_IF} )
-            sqm_error "Please report this as an issue at https://github.com/tohojo/sqm-scripts"
-            sqm_error "Please copy and paste everything below the cut-here line into your issue report, thanks."
-        else
-            sqm_debug "Currently no ifb is associated with ${CUR_IF}, this is normal during starting of the sqm system."
-        fi
+        sqm_debug "Currently no ifb is associated with ${CUR_IF}, this is normal during starting of the sqm system."
     fi
     echo ${CUR_IFB}
 }
