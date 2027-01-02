@@ -183,12 +183,15 @@ do_modules() {
 write_state_file() {
     local filename
     local awkscript
+    local val
     awkscript='match($0, /[A-Z0-9_]+=/) {print substr($0, RSTART, RLENGTH-1)}'
     filename=$1
     shift
     awk "$awkscript" ${SQM_LIB_DIR}/defaults.sh | sort -u | while read var; do
-        val=$(eval echo '$'$var)
-        echo "$var=\"$val\""
+        # run-openwrt.sh sources this file, and the values come from the config.
+        eval "val=\$$var"
+        val=$(printf '%s' "$val" | sed "s/'/'\\\\''/g")
+        printf "%s='%s'\n" "$var" "$val"
     done > $filename
 }
 
