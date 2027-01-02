@@ -45,6 +45,13 @@ if [ "${ENABLED:-1}" -ne "1" ]; then
     exit 0
 fi
 
+case "$SCRIPT" in
+    */*)
+        sqm_error "SQM script ${SCRIPT} is not a file name."
+        exit 1
+        ;;
+esac
+
 if [ ! -f "${SQM_LIB_DIR}/$SCRIPT" ]; then
     sqm_error "SQM script ${SCRIPT} not found!"
     exit 1
